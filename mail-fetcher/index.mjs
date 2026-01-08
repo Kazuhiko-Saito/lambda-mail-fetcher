@@ -51,41 +51,56 @@ export const handler = async (event) => {
         tls: false
     });
 
-    try {
-        const list = await pop3.LIST();
-        console.log(`処理開始: ${list.length}通`);
+try {
+        // UIDLで全メールの固有ID（UID）を取得
+        // 戻り値例: [ ['1', 'unique-id-abc'], ['2', 'unique-id-def'], ... ]
+        const uidList = await pop3.UIDL();
+        console.log(`サーバー上のメール総数: ${uidList.length}通`);
 
-        for (const msg of list) {
-            const msgNumber = Array.isArray(msg) ? msg[0] : (msg.msgNumber || msg);
-            if (!msgNumber) continue;
+        // サーバー上の最新順に処理したい場合は reverse() してもOK
+        for (const [msgNumber, uid] of uidList) {
 
+            // 1. DynamoDBにこのUIDが既に存在するかチェック
+            const existing = await docClient.send(new GetCommand({
+                TableName: "MailStorage",
+                Key: { messageId: uid } 
+            }));
+
+            // 2. 既に存在すれば解析・保存をスキップ
+            if (existing.Item) {
+                // console.log(`スキップ [既存]: ${uid}`);
+                continue; 
+            }
+
+            // 3. 存在しない（新着）場合のみ、本文を取得して解析
+            console.log(`新着メール処理中: 番号 ${msgNumber}, UID ${uid}`);
             const raw = await pop3.RETR(msgNumber);
             const parsed = await simpleParser(raw);
 
             // 解析関数の呼び出し
             const analysis = analyzeEmail(parsed);
 
-            // DynamoDBへの保存
+            // DynamoDBへの保存（UIDをmessageIdとして使用）
             await docClient.send(new PutCommand({
                 TableName: "MailStorage",
                 Item: {
-                    messageId: parsed.messageId || `no-id-${Date.now()}-${msgNumber}`,
+                    messageId: uid, // POP3サーバーの不変IDを使用
                     timestamp: parsed.date ? parsed.date.toISOString() : new Date().toISOString(),
                     subject: parsed.subject || "(件名なし)",
                     from: parsed.from?.text || "unknown",
                     body: parsed.text || "",
-                    ...analysis // 解析結果（tags, workingHours, isMatching, memo）をマージ
+                    ...analysis
                 }
             }));
 
-            console.log(`[${analysis.isMatching ? 'HIT' : 'SKIP'}] ${parsed.subject}`);
+            console.log(`新規保存成功: ${parsed.subject}`);
         }
 
         await pop3.QUIT();
-        return { statusCode: 200, body: "完了" };
+        return { statusCode: 200, body: "同期完了" };
 
     } catch (err) {
-        console.error("Fatal Error:", err);
+        console.error("エラー:", err);
         throw err;
     }
 };

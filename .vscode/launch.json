@@ -1,0 +1,19 @@
+{
+    "configurations": [
+        {
+            "type": "aws-sam",
+            "request": "direct-invoke",
+            "name": "mail-fetcher:index.handler (nodejs24.x)",
+            "invokeTarget": {
+                "target": "code",
+                "projectRoot": "${workspaceFolder}/mail-fetcher",
+                "lambdaHandler": "index.handler"
+            },
+            "lambda": {
+                "runtime": "nodejs24.x",
+                "payload": {},
+                "environmentVariables": {}
+            }
+        }
+    ]
+}

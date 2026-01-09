@@ -1,7 +1,7 @@
 import Pop3Command from 'node-pop3';
 import { simpleParser } from 'mailparser';
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, PutCommand, GetCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient, PutCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
 
 const client = new DynamoDBClient({});
 const docClient = DynamoDBDocumentClient.from(client);
@@ -54,22 +54,24 @@ export const handler = async (event) => {
 try {
         // UIDLで全メールの固有ID（UID）を取得
         // 戻り値例: [ ['1', 'unique-id-abc'], ['2', 'unique-id-def'], ... ]
-        const uidList = await pop3.UIDL();
+        const uidList = (await pop3.UIDL()).reverse();;
         console.log(`サーバー上のメール総数: ${uidList.length}通`);
 
         // サーバー上の最新順に処理したい場合は reverse() してもOK
         for (const [msgNumber, uid] of uidList) {
 
             // 1. DynamoDBにこのUIDが既に存在するかチェック
-            const existing = await docClient.send(new GetCommand({
+            const existing = await docClient.send(new QueryCommand({
                 TableName: "MailStorage",
-                Key: { messageId: uid } 
+                KeyConditionExpression: "messageId = :mid",
+                ExpressionAttributeValues: {
+                    ":mid": uid
+                }
             }));
 
-            // 2. 既に存在すれば解析・保存をスキップ
-            if (existing.Item) {
-                // console.log(`スキップ [既存]: ${uid}`);
-                continue; 
+            // 2. 既に存在すれば解析・保存を終了
+            if (existing.Items.length > 0) {
+                break;
             }
 
             // 3. 存在しない（新着）場合のみ、本文を取得して解析
